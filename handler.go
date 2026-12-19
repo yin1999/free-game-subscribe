@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -125,13 +126,17 @@ func subscribeManage(ctx context.Context, w http.ResponseWriter, p *payload) {
 		return
 	}
 
+	var res *messaging.TopicManagementResponse
 	switch p.Method {
 	case "subscribe":
-		_, err = client.SubscribeToTopic(ctx, []string{p.Token}, "all")
+		res, err = client.SubscribeToTopic(ctx, []string{p.Token}, "all")
 	case "unsubscribe":
-		_, err = client.UnsubscribeFromTopic(ctx, []string{p.Token}, "all")
+		res, err = client.UnsubscribeFromTopic(ctx, []string{p.Token}, "all")
 	}
 
+	if err == nil {
+		err = checkTopicManagementResponse(p.Method, res)
+	}
 	if err != nil {
 		writeJSON(w, &response{
 			Message: p.Method + " failed",
@@ -142,4 +147,25 @@ func subscribeManage(ctx context.Context, w http.ResponseWriter, p *payload) {
 	writeJSON(w, &response{
 		Message: p.Method + " successfully",
 	})
+}
+
+func checkTopicManagementResponse(method string, res *messaging.TopicManagementResponse) error {
+	if res == nil {
+		return fmt.Errorf("%s failed: empty topic management response", method)
+	}
+	if res.FailureCount == 0 {
+		return nil
+	}
+	reasons := make([]string, 0, len(res.Errors))
+	for _, item := range res.Errors {
+		if item == nil {
+			continue
+		}
+		reasons = append(reasons, fmt.Sprintf("index=%d reason=%s", item.Index, item.Reason))
+	}
+	if len(reasons) == 0 {
+		reasons = append(reasons, "unknown error")
+	}
+	return fmt.Errorf("%s failed for topic all: failureCount=%d (%s)",
+		method, res.FailureCount, strings.Join(reasons, "; "))
 }
